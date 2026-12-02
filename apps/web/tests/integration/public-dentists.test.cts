@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { UserRepository } from "@/modules/users/user.repository";
 import { UserService } from "@/modules/users/user.service";
@@ -22,7 +23,10 @@ test("crear, editar y desactivar un odontólogo se refleja en el directorio púb
   const email = `landing-${randomUUID()}@example.test`;
   try {
     await assert.rejects(prisma.$transaction(async (tx) => {
-      const service = new UserService(new UserRepository(tx));
+      const sameTransaction = {
+        $transaction: async <T,>(operation: (client: Prisma.TransactionClient) => Promise<T>) => operation(tx),
+      } as unknown as Pick<PrismaClient, "$transaction">;
+      const service = new UserService(new UserRepository(tx, sameTransaction));
       const directory = new DentistRepository(tx);
       const user = await service.create({ role: "DENTIST", firstName: "Verificación", lastName: "Landing", email, password: randomUUID(), avatarUrl: "/images/angel.jpg", specialty: "Ortodoncia", licenseNumber: "TEST-REG", university: "Universidad de prueba" });
       assert.equal("passwordHash" in user, false);

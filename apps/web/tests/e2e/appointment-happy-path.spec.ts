@@ -95,8 +95,75 @@ function appointmentRow(status: string): By {
   );
 }
 
-async function filterByDentist(): Promise<void> {
-  await type(By.css("input[aria-label='Buscar por odontólogo']"), DENTIST_NAME);
+async function filterAppointmentsByPatient(): Promise<void> {
+  await type(By.id("appointment-search"), PATIENT_NAME);
+}
+
+/** Selecciona una especialidad compatible con el odontólogo, su primer servicio y al odontólogo. */
+async function selectSpecialtyServiceAndDentist(): Promise<{ specialty: string; service: string }> {
+  const specialtySelect = await waitVisible(By.id("appointment-specialty"));
+  const dentistSelect = await waitVisible(xp("//label[contains(.,'Odontólogo')]/following::select[1]"));
+  await driver.wait(
+    async () => {
+      const hasSpecialties = (await specialtySelect.findElements(By.css("option:not([value=''])"))).length > 0;
+      const dentistPrompt = await dentistSelect.findElement(By.css("option[value='']")).getText();
+      return hasSpecialties && !dentistPrompt.includes("Cargando");
+    },
+    TIMEOUT,
+    "No se cargaron especialidades u odontólogos disponibles para reservar",
+  );
+
+  const expectedSpecialty = process.env.E2E_SPECIALTY_NAME;
+  const expectedService = process.env.E2E_SERVICE_NAME;
+  const specialtyOptions = await specialtySelect.findElements(By.css("option:not([value=''])"));
+
+  for (const specOption of specialtyOptions) {
+    const specName = (await specOption.getText()).trim();
+    if (expectedSpecialty && !specName.includes(expectedSpecialty)) continue;
+
+    await specOption.click();
+
+    const matchingDentists = await dentistSelect.findElements(xp(`.//option[contains(., '${DENTIST_NAME}')]`));
+    if (matchingDentists.length === 0) continue;
+
+    const serviceSelect = await waitVisible(By.id("appointment-service"));
+    await driver.wait(
+      async () => (await serviceSelect.findElements(By.css("option:not([value=''])"))).length > 0,
+      TIMEOUT,
+      `La especialidad ${specName} no tiene servicios disponibles`,
+    );
+
+    const serviceOptions = await serviceSelect.findElements(By.css("option:not([value=''])"));
+    let chosenService = serviceOptions[0]!;
+    if (expectedService) {
+      for (const opt of serviceOptions) {
+        if ((await opt.getText()).includes(expectedService)) {
+          chosenService = opt;
+          break;
+        }
+      }
+    }
+
+    const serviceName = (await chosenService.getText()).trim();
+    await chosenService.click();
+
+    await driver.wait(until.elementIsEnabled(dentistSelect), TIMEOUT);
+    await matchingDentists[0]!.click();
+
+    return { specialty: specName, service: serviceName };
+  }
+
+  throw new Error(
+    `No se encontró una especialidad con servicios asignados para el odontólogo '${DENTIST_NAME}'.`,
+  );
+}
+
+/** Abre el menú de acciones de una fila de cita y selecciona una opción. */
+async function clickRowAction(row: WebElement, actionLabel: string): Promise<void> {
+  const trigger = await row.findElement(By.css("[aria-label^='Acciones de la cita']"));
+  await driver.executeScript("arguments[0].scrollIntoView({block:'center'})", trigger);
+  await trigger.click();
+  await click(xp(`//*[@role='menuitem'][contains(., '${actionLabel}')]`));
 }
 
 /** Fija el valor de un <input type=date> disparando los eventos que React escucha. */
@@ -161,14 +228,13 @@ describe("Módulo de Citas - Camino Feliz (E2E)", function () {
     log(2, "Formulario de Nueva Cita abierto");
     await takeSnapshot('Fase1-02-FormularioAbierto');
 
-    const select = await waitVisible(xp("//label[contains(.,'Odontólogo')]/following::select[1]"));
-    await (await select.findElement(xp(`.//option[contains(., '${DENTIST_NAME}')]`))).click();
-    log(3, `Odontólogo seleccionado: Dr. ${DENTIST_NAME}`);
+    const { specialty, service } = await selectSpecialtyServiceAndDentist();
+    log(3, `Especialidad (${specialty}), servicio (${service}) y odontólogo (Dr. ${DENTIST_NAME}) seleccionados`);
 
     bookedSlot = await selectFirstFreeSlot();
     log(4, `Primera tarjeta de horario libre seleccionada (${bookedSlot})`);
 
-    await type(xp("//label[contains(.,'Notas')]/following::input[1]"), SYMPTOMS);
+    await type(By.id("appointment-notes"), SYMPTOMS);
     log(5, "Síntomas de endodoncia ingresados");
     await takeSnapshot('Fase1-03-FormularioLleno');
 
@@ -188,7 +254,7 @@ describe("Módulo de Citas - Camino Feliz (E2E)", function () {
     log(1, `Login de recepción (${USERS.reception.email})`);
 
     await openAppointments();
-    await filterByDentist();
+    await filterAppointmentsByPatient();
     const row = await driver.wait(
       until.elementLocated(appointmentRow("Pendiente")),
       TIMEOUT,
@@ -197,7 +263,7 @@ describe("Módulo de Citas - Camino Feliz (E2E)", function () {
     log(2, `Cita de ${PATIENT_NAME} localizada (${bookedSlot})`);
     await takeSnapshot('Fase2-01-CitaPendienteLocalizada');
 
-    await row.findElement(By.css("[aria-label='Confirmar cita']")).then((b) => b.click());
+    await clickRowAction(row, "Confirmar cita");
     log(3, "Clic en Confirmar");
 
     await driver.wait(until.elementLocated(appointmentRow("Confirmada")), TIMEOUT, "La cita no pasó a Confirmada");
@@ -215,13 +281,14 @@ describe("Módulo de Citas - Camino Feliz (E2E)", function () {
     log(1, `Login de dentista (${USERS.dentist.email})`);
 
     await openAppointments();
+    await filterAppointmentsByPatient();
     const row = await driver.wait(
       until.elementLocated(appointmentRow("Confirmada")),
       TIMEOUT,
       `No se halló la cita confirmada de ${PATIENT_NAME}`,
     );
     
-    await row.findElement(By.css("[aria-label='Ver detalle de la cita']")).then((b) => b.click());
+    await clickRowAction(row, "Ver detalle");
     await waitVisible(xp("//*[contains(text(),'Detalle de la cita')]"));
     log(2, `Detalle de la cita de ${PATIENT_NAME} abierto`);
     await takeSnapshot('Fase3-01-DetalleCitaAbierto');

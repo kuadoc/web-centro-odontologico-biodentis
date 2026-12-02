@@ -21,7 +21,7 @@
     "db:migrate": "npx prisma migrate dev",
     "db:seed": "npx prisma db seed",
     "db:studio": "npx prisma studio",
-    "test:e2e": "mocha --import tsx --extension ts tests/e2e/appointment-happy-path.spec.ts",
+    "test:e2e": "mocha --import=tsx --extension ts tests/e2e/appointment-happy-path.spec.ts",
     "test:auth": "node --require tsx/cjs --test tests/auth/login.test.cts",
     "test:auth-service": "node --require tsx/cjs --test tests/auth/auth.service.test.cts",
     "test:route-access": "node --require tsx/cjs --test tests/auth/route-access.test.cts",
